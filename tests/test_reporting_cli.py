@@ -1,102 +1,72 @@
-"""Тести форматування, запису UTF-8 звіту та CLI."""
+"""Тести сумісності звіту, контекстного менеджера та CLI."""
 
 from pathlib import Path
 
 import pytest
 
-from kzp_lab06.analysis import make_summary
-from kzp_lab06.cli import main
-from kzp_lab06.reporting import format_report, write_report
+from kzp_lab07.analysis import make_summary
+from kzp_lab07.cli import main
+from kzp_lab07.loader import load_learners
+from kzp_lab07.reporting import (
+    ManagedReportWriter,
+    format_classic_report,
+    format_report,
+)
 
-SAMPLE_RECORDS: list[dict[str, object]] = [
-    {"full_name": "Петренко, Іван", "group": "КІ-301", "year": 3, "average": 87.5},
-    {"full_name": "Марія Коваль", "group": "КІ-502", "year": 5, "average": 92.0},
-    {"full_name": "Богдан Ткаченко", "group": "КІ-301", "year": 3, "average": 90.0},
-]
-
-
-def test_format_report_is_deterministic() -> None:
-    """Перевіряє, що порядок вхідних записів не змінює текст звіту."""
-    first = format_report(make_summary(SAMPLE_RECORDS))
-    second = format_report(make_summary(list(reversed(SAMPLE_RECORDS))))
-    assert first == second
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 
-def test_write_report_creates_nested_directory_and_utf8_file(tmp_path: Path) -> None:
-    """Перевіряє створення вкладених каталогів і запис UTF-8 через with."""
-    output = tmp_path / "nested" / "dir" / "report.txt"
-    write_report(output, "Готово\n")
-    assert output.read_text(encoding="utf-8") == "Готово\n"
+def test_classic_report_matches_lab06_baseline() -> None:
+    learners = load_learners(DATA_DIR / "input.csv")
+    summary = make_summary(learners, min_average=90.0)
+    baseline = (DATA_DIR / "lab06_baseline_summary.txt").read_text(encoding="utf-8")
+    assert format_classic_report(summary) == baseline
+    full_report = format_report(summary)
+    assert full_report.startswith(baseline.rstrip("\n"))
 
 
-def test_cli_success_creates_expected_report(tmp_path: Path) -> None:
-    """Перевіряє успішний запуск CLI (код 0) та вміст сформованого звіту."""
-    csv_path = tmp_path / "input.csv"
-    csv_path.write_text(
-        "full_name,group,year,average\n"
-        '"Петренко, Іван",КІ-301,3,87.5\n'
-        "Марія Коваль,КІ-502,5,92.0\n"
-        "Богдан Ткаченко,КІ-301,3,90.0\n",
-        encoding="utf-8",
-    )
-    output = tmp_path / "reports" / "summary.txt"
-
-    exit_code = main([str(csv_path), str(output)])
-
-    assert exit_code == 0
-    text = output.read_text(encoding="utf-8")
-    assert "Усього записів: 3" in text
-    assert "Відібрано (average >= 90.00): 2" in text
-    assert "Найкращий результат: Марія Коваль (КІ-502, бал 92.00)" in text
+def test_format_report_is_deterministic_on_reversed_input() -> None:
+    learners = load_learners(DATA_DIR / "input.csv")
+    normal = format_report(make_summary(learners))
+    reversed_text = format_report(make_summary(list(reversed(learners))))
+    assert normal == reversed_text
 
 
-def test_cli_empty_filter_writes_explicit_message(tmp_path: Path) -> None:
-    """Перевіряє коректну обробку порожнього результату відбору через --threshold."""
-    csv_path = tmp_path / "input.csv"
-    csv_path.write_text(
-        "full_name,group,year,average\nІван,КІ-301,3,80.0\n",
-        encoding="utf-8",
-    )
-    output = tmp_path / "summary.txt"
-
-    exit_code = main([str(csv_path), str(output), "--threshold", "95"])
-
-    assert exit_code == 0
-    assert "відбір повернув порожній результат" in output.read_text(encoding="utf-8")
+def test_managed_report_writer_closes_on_exception(tmp_path: Path) -> None:
+    target = tmp_path / "nested" / "out.txt"
+    writer = ManagedReportWriter(target)
+    with pytest.raises(RuntimeError, match="boom"):
+        with writer as file:
+            file.write("partial")
+            raise RuntimeError("boom")
+    assert writer.closed is True
+    assert target.exists()
 
 
-def test_cli_broken_csv_returns_nonzero_and_writes_stderr(
+def test_cli_success_and_empty_selection(tmp_path: Path) -> None:
+    out_file = tmp_path / "reports" / "summary.txt"
+    code = main([str(DATA_DIR / "input.csv"), str(out_file)])
+    assert code == 0
+    content = out_file.read_text(encoding="utf-8")
+    assert "Усього записів: 6" in content
+    assert "Рейтинг груп (середній поліморфний бал):" in content
+
+    empty_out = tmp_path / "empty.txt"
+    assert main([str(DATA_DIR / "input.csv"), str(empty_out), "--threshold", "95"]) == 0
+    assert "відбір повернув порожній результат" in empty_out.read_text(encoding="utf-8")
+
+
+def test_cli_errors_return_nonzero(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Перевіряє ненульовий код 2 і повідомлення в stderr для пошкодженого CSV."""
-    csv_path = tmp_path / "broken.csv"
-    csv_path.write_text(
-        "full_name,group,year,average\nІван,КІ-301,3,not_a_number\n",
-        encoding="utf-8",
-    )
-    output = tmp_path / "should_not_exist.txt"
+    broken = tmp_path / "broken.csv"
+    broken.write_text("full_name,group,year,average\nІван,КІ-301,3,abc\n", encoding="utf-8")
+    out = tmp_path / "err.txt"
 
-    exit_code = main([str(csv_path), str(output)])
+    assert main([str(broken), str(out)]) == 2
+    assert "Рядок 2" in capsys.readouterr().err
+    assert not out.exists()
 
-    captured = capsys.readouterr()
-    assert exit_code == 2
-    assert not output.exists()
-    assert "Помилка даних" in captured.err
-    assert "Рядок 2" in captured.err
-
-
-def test_cli_invalid_threshold_returns_nonzero(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Перевіряє відхилення некоректного порога --threshold."""
-    csv_path = tmp_path / "input.csv"
-    csv_path.write_text("full_name,group,year,average\n", encoding="utf-8")
-    output = tmp_path / "summary.txt"
-
-    exit_code = main([str(csv_path), str(output), "--threshold", "150"])
-
-    captured = capsys.readouterr()
-    assert exit_code == 2
-    assert "--threshold" in captured.err
+    assert main([str(DATA_DIR / "input.csv"), str(out), "--threshold", "150"]) == 2
+    assert "--threshold" in capsys.readouterr().err

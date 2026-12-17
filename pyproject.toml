@@ -3,20 +3,16 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kzp-student-report"
-version = "0.1.0"
-description = "Student registry CSV report (KZP Lab 06, Variant 6)"
+name = "kzp-oop-report"
+version = "0.2.0"
+description = "Object-oriented Python data report (Variant 6: Student registry)"
 requires-python = ">=3.11"
 
 [project.optional-dependencies]
-dev = [
-    "pytest>=8.0",
-    "ruff>=0.8",
-    "build>=1.2",
-]
+dev = ["pytest>=8.0", "ruff>=0.8", "build>=1.2"]
 
 [project.scripts]
-kzp-lab06 = "kzp_lab06.cli:main"
+kzp-oop-report = "kzp_lab07.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -27,7 +23,7 @@ pythonpath = ["src"]
 
 [tool.ruff]
 line-length = 100
-exclude = ["build", "dist", ".venv", ".venv-*"]
+exclude = ["build", "dist", ".venv", ".venv-*", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP"]
