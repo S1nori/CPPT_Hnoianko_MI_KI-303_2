@@ -81,8 +81,7 @@ def summarize(
     *metrics: str,
     min_average: float = DEFAULT_THRESHOLD,
     **labels: str,
-) -> dict[str, object]:
-    ...
+) -> dict[str, object]: ...
 ```
 
 * `min_average: float = 90.0` — незмінний типовий параметр (не створює спільного стану між викликами).
