@@ -1,68 +1,130 @@
-# KZP Lab 06 — Реєстр студентів (Варіант № 6)
+# CPPT_Hnoianko_MI_KI-303_2 — Лабораторна робота № 7
 
-Python-пакет `kzp_lab06` (`kzp-student-report` v0.1.0) для читання UTF-8 CSV із записами студентів, перетворення й валідації типів, аналізу через базові колекції (`list`, `dict`, `set`, comprehensions) та запису детермінованого текстового звіту.
+Об'єктно-орієнтована обробка реєстру студентів (**варіант № 6**) на Python із використанням `@property`, `@dataclass(frozen=True)`, спеціальних методів, наслідування, структурної типізації (`Protocol`), власного контекстного менеджера, `pytest`, `ruff`, пакування у `wheel` та кросплатформного GitHub Actions CI.
+
+- **Репозиторій:** https://github.com/S1nori/CPPT_Hnoianko_MI_KI-303_2
+- **Пакет / версія:** `kzp-oop-report` `0.2.0` (тег `v0.2.0`)
+- **Pull Request:** https://github.com/S1nori/CPPT_Hnoianko_MI_KI-303_2/pull/14
+- **GitHub Actions (CI):** https://github.com/S1nori/CPPT_Hnoianko_MI_KI-303_2/actions/runs/50160374878
+- **Детальний звіт:** [`REPORT.md`](REPORT.md)
+
+## Предметна область (варіант № 6)
+
+- **Вхідний CSV (`data/input.csv`, UTF-8):** `full_name,group,year,average` (формат збережено з ЛР № 6 без змін).
+- **Базова сутність:** `Learner` з інкапсульованим станом (`_full_name`, `_group`, `_year`, `_average`), нормалізацією рядків, `@property`/setter-валідацією та спеціальними методами (`__str__`, `__repr__`, `__eq__`, `__lt__`).
+- **Підтипи** (обираються в `loader.py` за курсом):
+  - `Bachelor` (1–4 курс): `rating() = round(average * 0.9 + year * 2.0, 2)`
+  - `Master` (5–6 курс): `rating() = round(average * 1.0 + year * 1.5, 2)`
+- **Спільний протокол:** `Rateable(Protocol)` із властивостями `full_name`, `group`, `average` і методом `rating() -> float`.
+- **Підсумок:** незмінний `@dataclass(frozen=True)` `RegistrySummary` (зберігає базові показники ЛР № 6 і поліморфний рейтинг груп).
+- **Контекстний менеджер:** `ManagedReportWriter` — безпечно записує UTF-8 звіт і гарантовано закриває файловий потік навіть при винятку.
 
 ## Структура проєкту
 
 ```text
 CPPT_Hnoianko_MI_KI-303_2/
-├── .github/workflows/ci.yml    # GitHub Actions (Ubuntu, Windows, macOS)
-├── data/input.csv              # Вхідні тестові дані (6 записів, UTF-8)
-├── pyproject.toml              # Опис пакета, dev-залежності, CLI, ruff, pytest
-├── src/kzp_lab06/
-│   ├── __init__.py             # Публічний API пакета
-│   ├── errors.py               # Виняток DataError
-│   ├── loader.py               # Читання CSV (csv.DictReader) і валідація
-│   ├── analysis.py             # Функції відбору, агрегування та summarize
-│   ├── reporting.py            # Форматування й запис UTF-8 звіту через with
-│   └── cli.py                  # Інтерфейс командного рядка (kzp-lab06)
-└── tests/
-    ├── test_loader.py          # Тести завантаження та помилок CSV (15 тестів)
-    ├── test_analysis.py        # Тести аналізу та summarize (6 тестів)
-    └── test_reporting_cli.py   # Тести звіту та CLI (6 тестів)
+├── .github/workflows/ci.yml        # Матриця CI: Ubuntu, Windows, macOS + wheel-артефакти
+├── data/
+│   ├── input.csv                   # Контрольні вхідні дані (6 записів)
+│   └── lab06_baseline_summary.txt  # Еталонний звіт ЛР № 6 для тесту сумісності
+├── src/kzp_lab07/
+│   ├── __init__.py                 # Публічний API пакета
+│   ├── errors.py                   # Власний виняток DataError(ValueError)
+│   ├── models.py                   # Rateable, Learner, Bachelor, Master, RegistrySummary
+│   ├── loader.py                   # Читання UTF-8 CSV та побудова Bachelor/Master
+│   ├── analysis.py                 # Поліморфний аналіз над Sequence[Rateable] (без isinstance)
+│   ├── reporting.py                # ManagedReportWriter, format_classic_report, format_report
+│   └── cli.py                      # Інтерфейс командного рядка (коди 0, 2, 3)
+├── tests/
+│   ├── test_models.py              # 18 тест-кейсів: @property, setter-и, dunder, dataclass, Protocol
+│   ├── test_loader.py              # 16 тест-кейсів: валідний/порожній/пошкоджений CSV
+│   ├── test_analysis.py            # 3 тест-кейси: обидва підтипи, duck typing, порожній вхід
+│   └── test_reporting_cli.py       # 5 тест-кейсів: звірка з ЛР № 6, контекстний менеджер, CLI
+├── pyproject.toml                  # Конфігурація пакета, scripts, pytest і ruff
+├── README.md
+└── REPORT.md
 ```
 
-## Формат вхідного CSV
+## Встановлення
 
-Кодування: **UTF-8**, роздільник — кома (`,`).
-
-| Стовпець | Тип | Обмеження |
-| --- | --- | --- |
-| `full_name` | `str` | Непорожній рядок (підтримуються поля в лапках із комою) |
-| `group` | `str` | Непорожній рядок (нормалізується до верхнього регістру) |
-| `year` | `int` | Ціле число в межах `1..6` |
-| `average` | `float` | Скінченне число в межах `0.0..100.0` |
-
-## Встановлення та запуск
+### Середовище розробки (Windows PowerShell)
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
-python -m pip install -e ".[dev]"
-
-# Запуск CLI (поріг за замовчуванням: 90.0)
-kzp-lab06 data/input.csv reports/summary.txt
-python -m kzp_lab06.cli data/input.csv reports/summary.txt --threshold 90.0
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
-> Якщо PowerShell блокує `Activate.ps1`, викликайте `.\.venv\Scripts\python.exe` та `.\.venv\Scripts\ruff.exe` напряму або тимчасово дозвольте скрипти на сесію: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned`.
+### Середовище розробки (macOS / Linux)
 
-## Перевірки якості, тести та збірка `wheel`
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install -e ".[dev]"
+```
+
+## Запуск тестів, перевірки стилю та збірки `wheel`
 
 ```powershell
-python -m pytest
-ruff check
-ruff format --check
-python -m build
-
-# Перевірка wheel у чистому середовищі без dev-залежностей
-python -m venv .venv-wheel
-.\.venv-wheel\Scripts\python.exe -m pip install --no-deps dist\kzp_student_report-0.1.0-py3-none-any.whl
-.\.venv-wheel\Scripts\kzp-lab06.exe data\input.csv reports\wheel-summary.txt
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\ruff.exe check
+.\.venv\Scripts\ruff.exe format --check
+.\.venv\Scripts\python.exe -m build --wheel
 ```
 
-## Коди завершення CLI
+*(У macOS / Linux заміни `.\.venv\Scripts\` на `./.venv/bin/`.)*
 
-* `0` — звіт успішно сформовано.
-* `2` — помилка вхідних даних CSV, відсутній файл або некоректний `--threshold` (повідомлення виводиться в `stderr` у UTF-8, вихідний файл не створюється).
-* `3` — помилка введення-виведення під час запису звіту (`OSError`).
+### Встановлення `wheel` у чисте середовище
+
+```powershell
+python -m venv .venv-wheel
+.\.venv-wheel\Scripts\python.exe -m pip install --no-deps .\dist\kzp_oop_report-0.2.0-py3-none-any.whl
+```
+
+## Використання CLI
+
+```powershell
+# Успішний запуск через модуль (код завершення 0)
+.\.venv-wheel\Scripts\python.exe -m kzp_lab07.cli data\input.csv reports\oop-summary.txt
+
+# Успішний запуск через консольний скрипт із власним порогом (код 0)
+.\.venv-wheel\Scripts\kzp-oop-report.exe data\input.csv reports\oop-summary.txt --threshold 90
+
+# Помилковий сценарій: відсутній або некоректний CSV (код завершення 2, файл звіту не створюється)
+.\.venv-wheel\Scripts\kzp-oop-report.exe data\missing.csv reports\err.txt
+```
+
+**Коди завершення CLI:**
+- `0` — звіт успішно сформовано та записано у UTF-8;
+- `2` — помилка вхідних даних CSV або неприпустимий `--threshold` (поза `0.0..100.0`);
+- `3` — помилка запису вихідного файла звіту (`OSError`).
+
+## Приклад вихідного звіту (`data/input.csv`)
+
+```text
+=== Звіт: Реєстр студентів (Варіант № 6) ===
+Поріг відбору (average >=): 90.00
+Усього записів: 6
+Відібрано (average >= 90.00): 3
+Унікальні групи: КІ-201, КІ-301, КІ-502, КІ-506
+Середній бал (усі): 84.50
+Середній бал (відібрані): 90.67
+Найкращий результат: Марія Коваль (КІ-502, бал 92.00)
+Кількість студентів за групами (усі):
+  КІ-201: 1
+  КІ-301: 2
+  КІ-502: 2
+  КІ-506: 1
+Кількість за групами (average >= 90.00):
+  КІ-301: 1
+  КІ-502: 2
+Відібрані студенти (average >= 90.00):
+  - Богдан Ткаченко
+  - Марія Коваль
+  - Софія Савченко
+--- Рейтинг (об'єктна модель, ЛР № 7) ---
+Найвищий рейтинг: Марія Коваль (КІ-502, рейтинг 99.50)
+Рейтинг груп (середній поліморфний бал):
+  КІ-502: 98.50
+  КІ-506: 89.50
+  КІ-301: 85.88
+  КІ-201: 62.95
+```
